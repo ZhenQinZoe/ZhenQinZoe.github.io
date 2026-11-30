@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Tiger, my Border Collie, and Sky, my Golden Retriever mix. A photo album by Zhen Qin.">
+  <title>Tiger &amp; Sky — Zhen Qin</title>
+  <link rel="stylesheet" href="../style.css?v=refresh-1">
+  <link rel="stylesheet" href="dogs.css">
+  <script defer src="gallery.js"></script>
+</head>
+<body class="dogs-page">
+<a class="dogs-skip" href="#content">Skip to content</a>
+<header class="topbar">
+  <div class="shell nav">
+    <a class="brand" href="../">Zhen Qin</a>
+    <nav class="navlinks" aria-label="Main navigation">
+      <a href="../#about">About</a>
+      <a href="../#news">News</a>
+      <a href="../#publications">Publications</a>
+      <a href="../#blog">Blog</a>
+      <a href="../cv.pdf" target="_blank" rel="noopener">CV</a>
+      <a href="./" aria-current="page">My Cute Dogs</a>
+    </nav>
+  </div>
+</header>
+
+<main class="shell dogs-main" id="content">
+  <header class="dogs-heading">
+    <p class="dogs-eyebrow">Life with my dogs</p>
+    <h1>Tiger <span>&amp;</span> Sky</h1>
+    <p class="dogs-intro">Two dogs, shared adventures, and little moments along the way.</p>
+    <dl class="dogs-introductions">
+      <div><dt>Tiger</dt><dd>Border Collie</dd></div>
+      <div><dt>Sky</dt><dd>Golden Retriever Mix</dd></div>
+    </dl>
+  </header>
+
+  <section class="dogs-album" aria-labelledby="album-title">
+    <div class="dogs-album-bar">
+      <h2 id="album-title">Photo album</h2>
+    </div>
+    <div class="dogs-gallery" id="photo-gallery">
+      <figure class="dogs-photo">
+        <a href="photos/tiger-sky-mountains.jpg" aria-label="Enlarge photo: Tiger and Sky sitting side by side with a snow-covered mountain behind them.">
+          <img src="photos/tiger-sky-mountains-thumb.jpg" width="1280" height="960" alt="Tiger and Sky sitting side by side with a snow-covered mountain behind them." loading="eager" decoding="async">
+        </a>
+      </figure>
+      <figure class="dogs-photo">
+        <a href="photos/tiger-lake.jpg" aria-label="Enlarge photo: Tiger sitting on rocks beside a blue lake, wearing a light-colored vest.">
+          <img src="photos/tiger-lake-thumb.jpg" width="960" height="1280" alt="Tiger sitting on rocks beside a blue lake, wearing a light-colored vest." loading="lazy" decoding="async">
+        </a>
+      </figure>
+      <figure class="dogs-photo">
+        <a href="photos/tiger-sky-coast.jpg" aria-label="Enlarge photo: Sky and Tiger sitting together above the ocean, with waves and coastal cliffs behind them.">
+          <img src="photos/tiger-sky-coast-thumb.jpg" width="960" height="1280" alt="Sky and Tiger sitting together above the ocean, with waves and coastal cliffs behind them." loading="lazy" decoding="async">
+        </a>
+      </figure>
+      <figure class="dogs-photo">
+        <a href="photos/tiger-sky-bow-tie.jpg" aria-label="Enlarge photo: Tiger wearing a red bow tie on the lawn, with Sky resting in the background.">
+          <img src="photos/tiger-sky-bow-tie-thumb.jpg" width="853" height="1280" alt="Tiger wearing a red bow tie on the lawn, with Sky resting in the background." loading="lazy" decoding="async">
+        </a>
+      </figure>
+      <figure class="dogs-photo">
+        <a href="photos/sky-fountain.jpg" aria-label="Enlarge photo: Sky wearing a bow tie and bandana, sitting on the lawn in front of a fountain.">
+          <img src="photos/sky-fountain-thumb.jpg" width="853" height="1280" alt="Sky wearing a bow tie and bandana, sitting on the lawn in front of a fountain." loading="eager" decoding="async">
+        </a>
+      </figure>
+      <figure class="dogs-photo">
+        <a href="photos/tiger-sky-grass.jpg" aria-label="Enlarge photo: Sky in front and Tiger just behind, looking up from the green grass.">
+          <img src="photos/tiger-sky-grass-thumb.jpg" width="960" height="1280" alt="Sky in front and Tiger just behind, looking up from the green grass." loading="lazy" decoding="async">
+        </a>
+      </figure>
+      <figure class="dogs-photo">
+        <a href="photos/tiger-sky-field.jpg" aria-label="Enlarge photo: Tiger and Sky lying side by side in a grassy field, with a blue ball between Tiger’s paws.">
+          <img src="photos/tiger-sky-field-thumb.jpg" width="960" height="1280" alt="Tiger and Sky lying side by side in a grassy field, with a blue ball between Tiger’s paws." loading="lazy" decoding="async">
+        </a>
+      </figure>
+      <figure class="dogs-photo">
+        <a href="photos/tiger-sky-running.jpg" aria-label="Enlarge photo: Sky running toward the camera along a grassy trail, with Tiger following close behind.">
+          <img src="photos/tiger-sky-running-thumb.jpg" width="960" height="1280" alt="Sky running toward the camera along a grassy trail, with Tiger following close behind." loading="lazy" decoding="async">
+        </a>
+      </figure>
+    </div>
+  </section>
+</main>
+
+<dialog class="dogs-lightbox" aria-label="Photo viewer">
+  <div class="dogs-lightbox-top">
+    <p class="dogs-lightbox-count" aria-live="polite"></p>
+    <button class="dogs-close" type="button" aria-label="Close photo viewer" autofocus>Close <span aria-hidden="true">×</span></button>
+  </div>
+  <figure>
+    <img class="dogs-full-photo" alt="">
+  </figure>
+  <div class="dogs-lightbox-controls">
+    <button class="dogs-previous" type="button">Previous</button>
+    <button class="dogs-next" type="button">Next</button>
+  </div>
+</dialog>
+
+<footer class="shell footer">
+  <span>© 2026 Zhen Qin</span>
+  <a href="../">Back to my homepage</a>
+</footer>
+</body>
+</html>
