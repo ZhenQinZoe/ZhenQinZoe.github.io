@@ -22,6 +22,11 @@ a:hover{opacity:.78}
 .photo{width:100%;aspect-ratio:1;display:block;object-fit:cover;border-radius:16px}
 .hero h1{margin:0 0 14px;font-size:clamp(40px,5.5vw,56px);line-height:1.05;letter-spacing:-.035em}
 .cn{font-size:.55em;font-weight:500;color:var(--muted);margin-left:10px;letter-spacing:0}
+.name-pronunciation{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;margin-left:8px;padding:0;vertical-align:middle;border:0;border-radius:50%;background:transparent;color:var(--muted);cursor:pointer}
+.name-pronunciation[hidden]{display:none}
+.name-pronunciation:hover,.name-pronunciation[aria-pressed="true"]{color:var(--accent);background:var(--accent-soft)}
+.name-pronunciation:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.name-pronunciation-error{margin:0 0 14px;font-size:14px;color:var(--muted)}
 .position{font-size:17px;line-height:1.6;color:#454d59;margin:0 0 24px}
 .position span{display:inline-block;margin-top:3px;color:var(--accent);font-size:18px;font-weight:600}
 .links{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:20px}
