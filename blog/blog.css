@@ -245,3 +245,22 @@
  .art-diagram-methods strong{font-size:12px}
 }
 @media print{.flow-diagram{break-inside:avoid}}
+
+/* Language links keep each version readable and shareable without JavaScript. */
+.blog-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:10px}
+.blog-heading .blog-toolbar .eyebrow{margin:0}
+.post-header>.blog-toolbar{margin-bottom:34px}
+.blog-toolbar .back-link{margin:0}
+.language-switch{display:inline-flex;flex:none;align-items:center;gap:2px;padding:3px;border:1px solid var(--blog-rule);border-radius:999px;background:var(--paper)}
+.language-switch a{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:4px 14px;border-radius:999px;font-size:14px;font-weight:500;line-height:1.4;color:var(--muted);white-space:nowrap}
+.language-switch a:hover{color:var(--accent);opacity:1;background:var(--accent-soft)}
+.language-switch a[aria-current="true"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.blog-page:lang(zh-CN){font-family:"DM Sans","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+.blog-page:lang(zh-CN) .post h1,.blog-page:lang(zh-CN) .post h2,.blog-page:lang(zh-CN) .post h3,.blog-page:lang(zh-CN) .blog-heading h1,.blog-page:lang(zh-CN) .post-card h2{letter-spacing:0;line-height:1.45}
+.blog-page:lang(zh-CN) .eyebrow,.blog-page:lang(zh-CN) .post-kicker,.blog-page:lang(zh-CN) .flow-label,.blog-page:lang(zh-CN) .art-heading{letter-spacing:.03em}
+.blog-page:lang(zh-CN) .flow-diagram p{line-height:1.65}
+@media(max-width:650px){
+ .post-header>.blog-toolbar{margin-bottom:26px}
+ .blog-toolbar{gap:10px;flex-wrap:wrap}
+ .language-switch a{min-height:38px;padding:4px 12px}
+}

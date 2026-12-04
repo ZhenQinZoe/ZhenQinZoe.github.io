@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>读 T²PO：缓解多轮智能体强化学习中的“犹豫” | Zhen Qin</title>
+<meta content="T²PO 中文阅读笔记：理解多轮智能体强化学习中的训练崩塌，以及 token 级思考干预 TTI 和轮次级动态采样 TDS。" name="description"/>
+<link href="https://zhenqinzoe.github.io/blog/t2po/zh/" rel="canonical"/>
+<link href="/style.css?v=refresh-1" rel="stylesheet"/>
+<link href="/blog/blog.css?v=bilingual-1" rel="stylesheet"/>
+<link href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" rel="stylesheet"/>
+<script defer="" src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer="" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\(',right:'\\)',display:false}]});" src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+
+<link href="https://zhenqinzoe.github.io/blog/t2po/" hreflang="en" rel="alternate"/>
+<link href="https://zhenqinzoe.github.io/blog/t2po/zh/" hreflang="zh-CN" rel="alternate"/>
+<link href="https://zhenqinzoe.github.io/blog/t2po/" hreflang="x-default" rel="alternate"/>
+</head>
+<body class="blog-page" id="top">
+<a class="skip-link" href="#content">跳转到正文</a>
+<header class="topbar">
+<div class="shell nav">
+<a class="brand" href="/">Zhen (Zoe) Qin</a>
+<div class="navlinks">
+<a href="/#about">About</a>
+<a href="/#news">News</a>
+<a href="/#publications">Publications</a>
+<a aria-current="page" href="/blog/zh/">Blog</a>
+<a href="/cv.pdf" rel="noopener" target="_blank">CV</a>
+<a href="/dogs/">My Cute Dogs</a>
+</div>
+</div>
+</header>
+<main class="post" id="content">
+<header class="post-header">
+<div class="blog-toolbar"><a class="back-link" href="/blog/zh/"><span aria-hidden="true">←</span> 所有文章</a><nav aria-label="切换语言" class="language-switch"><a href="/blog/t2po/" hreflang="en" lang="en">English</a><a aria-current="true" href="/blog/t2po/zh/" hreflang="zh-CN" lang="zh-CN">中文</a></nav></div>
+<div class="post-kicker">论文阅读笔记</div>
+<h1>读 T²PO：缓解多轮智能体强化学习中的“犹豫”</h1>
+<p class="post-meta">Zhen Qin · 2026 年 11 月 · 约 15 分钟阅读 · 论文：<a href="https://arxiv.org/abs/2605.02178" rel="noopener" target="_blank">Wang 等，ICML 2026（Spotlight）</a></p>
+</header>
+<div class="tldr">
+<strong>内容提要</strong>
+<p>多轮 LLM 智能体的强化学习训练，常常在进行到一半时出现性能崩塌。T²PO 将原因归结为<em>“犹豫”</em>：智能体在一轮内反复思考，又在不同轮次间重复行动。这些信息量低的轨迹会给梯度带来噪声。T²PO 从模型自身的 token 分布中提取一个计算开销很低的不确定性信号，并在生成轨迹时据此干预：一是当信号不再变化时提前结束思考，二是当某一轮看起来在重复上一轮时重新采样。策略更新本身则完全沿用 GiGPO。</p>
+</div>
+<details class="post-toc">
+<summary><span>本文目录</span><span class="toc-hint">12 个章节</span></summary>
+<nav aria-label="文章目录">
+<ol>
+<li><a href="#training">LLM 智能体是怎样训练的</a></li>
+<li><a href="#rollouts">Rollout：强化学习从什么数据中学习</a></li>
+<li><a href="#multiturn">多轮交互：一次尝试为什么需要很多步</a></li>
+<li><a href="#example">用一个例子理解核心思路</a></li>
+<li><a href="#diagnosis">问题诊断：训练崩塌与“犹豫”</a></li>
+<li><a href="#signal">从模型自身提取低成本的不确定性信号</a></li>
+<li><a href="#tti">Token 层面：信号趋于平缓时停止思考（TTI）</a></li>
+<li><a href="#tds">轮次层面：与上一轮重复时重新采样（TDS）</a></li>
+<li><a href="#update">策略更新完全沿用 GiGPO</a></li>
+<li><a href="#results">实验结果说明了什么</a></li>
+<li><a href="#context">与相关工作的关系</a></li>
+<li><a href="#takeaways">我的几点收获</a></li>
+</ol>
+</nav>
+</details>
+<p>最近我在读书会上分享了这篇论文，下面是整理后的阅读笔记，主要写给有一些机器学习基础、但还没有接触过 LLM 智能体的读者。前三节依次介绍三个背景问题：智能体是怎样训练的，什么是 rollout，以及一个任务需要多轮交互时会发生什么变化。如果你已经熟悉这些内容，可以直接从<a href="#example">具体例子</a>开始。</p>
+<h2 id="training">1. LLM 智能体是怎样训练的</h2>
+<p>“智能体”并不是另一个独立模型，而是一个在循环中运行的普通 LLM：环境向它提供当前状态，模型生成回复，环境执行回复中的动作，再返回下一个状态。智能体学到的东西都存储在同一处，也就是 LLM 的参数 θ 中。训练智能体，就是更新 θ，让它在遇到不同状态时生成更好的回复。</p>
+<p>这些参数是分阶段训练出来的（图 1）。大规模文本预训练赋予模型语言能力和世界知识；模型开发者再通过通用后训练，包括监督微调和强化学习，把基础模型变成能遵循指令、在 <code>&lt;think&gt;</code> 中进行推理的助手。本文使用的 Qwen3-4B 和 Qwen3-8B 就处在这个阶段。在此基础上，论文加入面向具体任务的后训练：先进行一小段称为 RFT 的预热，再针对智能体任务开展强化学习。训练结束后，θ 被固定下来，模型作为智能体部署使用。</p>
+<figure class="diagram-figure" id="figure-1">
+<div aria-labelledby="figure-1-title" class="diagram flow-diagram" role="group"><div class="flow-heading"><h3 id="figure-1-title">从预训练到 WebShop 智能体</h3><p>同一个 LLM，同一组参数 θ，分阶段训练。</p></div><div class="flow-track" style="--steps:4"><div class="flow-node"><span class="flow-label">01 · Qwen 团队</span><h4>预训练</h4><p>网页、书籍、代码</p><p>语言能力 + 世界知识</p><strong class="flow-output">基础模型</strong></div><div aria-hidden="true" class="flow-arrow"></div><div class="flow-node"><span class="flow-label">02 · Qwen 团队</span><h4>通用后训练</h4><p>在指令和回答上进行 SFT + RL</p><p>遵循指令；在以下标签内推理： <code>&lt;think&gt;</code></p><strong class="flow-output">Qwen3-4B</strong></div><div aria-hidden="true" class="flow-arrow"></div><div class="flow-node purple"><span class="flow-label">03 · 本文方法</span><h4>任务后训练</h4><p>RFT：模仿好的尝试</p><p>RL：尝试 → 评分 → 更新 θ</p><strong class="flow-output">在轨迹生成中使用 TTI + TDS</strong></div><div aria-hidden="true" class="flow-arrow"></div><div class="flow-node green"><span class="flow-label">04 · 使用智能体</span><h4>部署</h4><p>观察 → LLM → 行动</p><p>环境返回下一个状态 ↺</p><strong class="flow-output">θ 保持冻结</strong></div></div><p class="flow-note"><strong>后训练</strong> 涵盖预训练之后的训练阶段。 <strong>微调</strong> 是在已有模型上继续训练。 <strong>智能体</strong> 是在“观察—行动”循环中运行的 LLM。</p></div>
+<figcaption>图 1. 从预训练到智能体。T²PO 用于最后一个训练阶段，即面向智能体任务的强化学习。各训练阶段更新的都是同一组参数 θ。</figcaption>
+</figure>
+<p>T²PO 作用于强化学习阶段，因此先看看一次更新到底做了什么。模型尝试完成任务，环境给结果打分，再据此调整 θ，使带来好结果的回复更容易出现，带来差结果的回复更不容易出现。因此，模型能学到什么，取决于它生成了哪些尝试。这就引出了 rollout。</p>
+<h2 id="rollouts">2. Rollout：强化学习从什么数据中学习</h2>
+<p>一次 <strong>rollout（轨迹）</strong>，就是当前模型对某个任务从开始到结束的一次完整尝试，以及这次尝试获得的奖励。与监督学习不同，这里的强化学习没有固定的数据集：训练数据由正在训练的模型自己生成，而且每次更新后都要重新生成。生成轨迹也是训练中开销较大的部分，因为它既需要运行 LLM，也需要运行环境。</p>
+<p>训练采用了自 GRPO 以来常见的分组方式：对于每个任务，当前模型生成一组轨迹，论文中 G = 8。由于采样具有随机性，各次尝试会有所不同。结果优于组内平均水平的轨迹获得正优势，其余获得负优势；更新会提高前者的生成概率、降低后者的生成概率，不需要额外的价值网络。如果一组轨迹全部失败或全部成功，就没有可供比较的差异，也就无法提供学习信号；DAPO 的动态采样会丢弃这样的组。</p>
+<p>预热阶段也需要轨迹。在<strong>拒绝采样微调（rejection fine-tuning，RFT）</strong>中，模型先与环境交互，丢弃低分轨迹，再通过微调模仿保留下来的高分轨迹。这样可以让模型学会动作格式，使强化学习开始时就有足够的成功尝试可供比较。RFT 只保留并模仿好的尝试；强化学习则从好坏尝试的对比中学习。</p>
+<figure class="diagram-figure" id="figure-2">
+<div aria-labelledby="figure-2-title" class="diagram flow-diagram" role="group"><div class="flow-heading"><h3 id="figure-2-title">强化学习的训练循环</h3><p>用当前策略生成数据，从中学习，再重新生成。</p></div><div class="flow-loop"><div class="flow-track" style="--steps:4"><div class="flow-node"><span class="flow-label">01 · 开始</span><h4>当前策略 θ</h4><p>一个任务</p></div><div aria-hidden="true" class="flow-arrow"></div><div class="flow-node purple"><span class="flow-label">02 · 探索</span><h4>生成 8 条轨迹</h4><span class="flow-label">奖励</span><div aria-label="各条轨迹的奖励依次为：1、0、0、1、0、1、0、1" class="flow-rewards"><span class="good">1</span><span class="bad">0</span><span class="bad">0</span><span class="good">1</span><span class="bad">0</span><span class="good">1</span><span class="bad">0</span><span class="good">1</span></div><p class="flow-accent">TTI + TDS 作用于此</p></div><div aria-hidden="true" class="flow-arrow"></div><div class="flow-node"><span class="flow-label">03 · 评估</span><h4>评分 + 比较</h4><p>GiGPO 优势</p><p>哪些轨迹和轮次起到了作用？</p></div><div aria-hidden="true" class="flow-arrow"></div><div class="flow-node green"><span class="flow-label">04 · 学习</span><h4>更新 θ</h4><p>好回复的概率 ↑</p><p>差回复的概率 ↓</p></div></div><div class="flow-return"><svg aria-hidden="true" preserveaspectratio="none" viewbox="0 0 700 34"><path d="M620 0V25H80V4"></path><path class="flow-tip" d="M76 8l4-6 4 6"></path></svg><span>使用更新后的策略重复这一过程</span></div></div><p class="flow-note"><strong>为什么要分组？</strong> 随机采样产生不同尝试；全部失败或全部成功的组没有可供比较的差异。<br/><strong>RFT 预热：</strong> 保留并模仿高奖励轨迹。 <strong>强化学习：</strong> 从好坏尝试的对比中学习。</p></div>
+<figcaption>图 2. 一次强化学习更新：用当前模型生成一组轨迹，评分并比较，更新 θ，然后重复。T²PO 只改变第二个框，也就是轨迹的生成方式。</figcaption>
+</figure>
+<h2 id="multiturn">3. 多轮交互：一次尝试为什么需要很多步</h2>
+<p>在数学题等单轮任务中，一条轨迹就是一次回复，生成后便可以直接评分。智能体任务则需要多轮交互。一个<strong>轮次（turn）</strong>指一次“观察状态、生成回复”的过程，一条轨迹由多个轮次串联而成。在本文的主要基准 WebShop 中，状态包含文本形式的购物页面、任务要求，以及最近两轮的简短记忆。模型必须在 15 轮内完成搜索、浏览、挑选商品、选择规格和购买。每次回复的格式是固定的：先在 <code>&lt;think&gt;…&lt;/think&gt;</code> 中推理，再在 <code>&lt;action&gt;…&lt;/action&gt;</code> 中给出且仅给出一条指令，例如 <code>search[brown men shirt]</code> 或 <code>click[next &gt;]</code>。</p>
+<figure class="diagram-figure" id="figure-3">
+<div aria-labelledby="figure-3-title" class="diagram flow-diagram" role="group"><div class="flow-heading"><h3 id="figure-3-title">一条轨迹，由多个轮次连接而成</h3><p>任务：买一件低于 40 美元的棕色男士衬衫。每个动作都会改变下一轮看到的页面。</p></div><div class="flow-track flow-turns" style="--steps:3"><div class="flow-node"><h4>第 1 轮</h4><div class="flow-state"><b>状态 s<sup>1</sup></b><br/>空白搜索页</div><div aria-hidden="true" class="flow-down"></div><div class="flow-action"><b>输出 a<sup>1</sup></b><br/><span>思考…</span> → <code>search[brown shirt]</code></div></div><div aria-hidden="true" class="flow-arrow"></div><div class="flow-node"><h4>第 2 轮</h4><div class="flow-state"><b>状态 s<sup>2</sup></b><br/>搜索结果第 1 页</div><div aria-hidden="true" class="flow-down"></div><div class="flow-action"><b>输出 a<sup>2</sup></b><br/><span>思考…</span> → <code>click[next &gt;]</code></div></div><div aria-hidden="true" class="flow-arrow"></div><div class="flow-node"><h4>第 K 轮</h4><div class="flow-state"><b>状态 s<sup>K</sup></b><br/>已选好商品和尺码</div><div aria-hidden="true" class="flow-down"></div><div class="flow-action"><b>输出 a<sup>K</sup></b><br/><span>思考…</span> → <code>click[buy now]</code></div></div></div><div class="flow-terminal"><span>环境在轮次间执行动作 · 最多 15 轮</span><b>最终购买 → 奖励 1 或 0</b></div><div class="flow-pair flow-notes"><p><b>TTI · 一轮内部</b><br/>思考信号趋于平缓 → 生成动作。</p><p><b>TDS · 执行之前</b><br/>比较 a<sup>k</sup> 与 a<sup>k−1</sup>；过于相似 → 从同一状态重新采样。</p></div><p class="flow-note">一个 <strong>轮次</strong> 是一次“状态—回复”过程。一条 <strong>轨迹</strong> 是完整的尝试，在结束时获得奖励。单轮任务则在一次回复后结束。</p></div>
+<figcaption>图 3. 在多轮任务中，一条轨迹由一系列轮次构成，最终获得一个奖励。T²PO 在两个位置干预：单次输出内部（TTI），以及相邻两次输出之间（TDS）。</figcaption>
+</figure>
+<p>这种设置带来了三个难点。首先，奖励稀疏：只有最终购买结果会被评分，很难判断中间哪些轮次真正起到了作用。其次，轨迹更长，生成一条轨迹的成本也更高。最后，错误会累积：前面浪费一轮，后面可用的轮次就少一轮。论文关注的是由此产生的一个问题：如果训练批次里有很多轮次几乎没有信息量，训练会怎样？</p>
+<h2 id="example">4. 用一个例子理解核心思路</h2>
+<p>T²PO 的思路可以概括为一句话：<strong>当智能体不再获得新信息时，就停止当前的无效探索，继续向前。</strong>图 4 用一个任务说明这一点：<em>买一件价格低于 40 美元的棕色男士衬衫</em>，而第一页搜索结果中没有符合要求的商品。</p>
+<figure class="diagram-figure" id="figure-4">
+<div aria-labelledby="figure-4-title" class="diagram flow-diagram" role="group"><div class="flow-heading"><h3 id="figure-4-title">减少轨迹浪费的两种方式</h3><p>同一任务：买一件低于 40 美元的棕色男士衬衫。第一页没有合适的商品。</p></div><div class="flow-pair flow-lanes"><div><div class="flow-lane-title"><h4>单轮内部</h4><span>TTI · 结束过度思考</span></div><div class="flow-column"><div class="flow-node"><h4>已经作出有效决策</h4><p>没有符合要求的棕色衬衫 → 查看下一页。</p></div><div aria-hidden="true" class="flow-down"></div><div class="flow-node orange"><h4>反复检查已知信息</h4><p>“版型写的是女款……”<br/>“40.98 美元超预算了……”</p></div></div><div aria-hidden="true" class="flow-fork"><svg preserveaspectratio="none" viewbox="0 0 600 28"><path d="M300 0V10H150V23 M300 10H450V23"></path><path class="flow-tip" d="M146 20l4 6 4-6 M446 20l4 6 4-6"></path></svg></div><div class="flow-pair flow-branches"><div class="flow-node orange"><span class="flow-label">不使用 TTI</span><h4>继续思考</h4><p>耗尽 token 上限 → 未生成动作</p></div><div class="flow-node green"><span class="flow-label">使用 TTI</span><h4>停止思考 → 行动</h4><code>click[next &gt;]</code></div></div></div><div><div class="flow-lane-title"><h4>轮次之间</h4><span>TDS · 打破重复</span></div><div class="flow-column"><div class="flow-node"><h4>搜索 → 返回</h4><p>第 1 轮：搜索衬衫<br/>第 2 轮：返回搜索页</p></div><div aria-hidden="true" class="flow-down"></div><div class="flow-node orange"><h4>重复相同的搜索</h4><p>第 3 轮又回到相同的结果。</p></div></div><div aria-hidden="true" class="flow-fork"><svg preserveaspectratio="none" viewbox="0 0 600 28"><path d="M300 0V10H150V23 M300 10H450V23"></path><path class="flow-tip" d="M146 20l4 6 4-6 M446 20l4 6 4-6"></path></svg></div><div class="flow-pair flow-branches"><div class="flow-node orange"><span class="flow-label">不使用 TDS</span><h4>执行重复动作</h4><p>回到同一页面，浪费一轮</p></div><div class="flow-node green"><span class="flow-label">使用 TDS</span><h4>丢弃 → 重试</h4><p>新查询 → 新结果</p></div></div></div></div><p class="flow-note"><strong>TTI</strong> 在生成 token 的过程中干预。 <strong>TDS</strong> 在动作发送给环境之前干预。这里的例子用于说明两种干预的位置。</p></div>
+<figcaption>图 4. 信息不再增加的两个位置。左侧：在一轮内，模型已经作出决定，却还在重复已知事实，TTI 在此结束思考。右侧：在多轮之间，智能体重复已经执行过的搜索，TDS 丢弃这一轮，让模型重新尝试。示例措辞根据论文附录改写。</figcaption>
+</figure>
+<p>方法的核心就是这两种干预。奖励和损失函数都与基线保持一致。接下来要解释的是：这些无效探索为什么会影响训练稳定性，以及怎样判断“没有新信息”。</p>
+<h2 id="diagnosis">5. 问题诊断：训练崩塌与“犹豫”</h2>
+<p>论文开头展示了一种常见现象：GRPO、GiGPO 等多轮训练方法的性能先提高一段时间，随后成功率突然下降，同时梯度范数和相对于旧策略的 KL 散度急剧上升。某次训练是否崩塌，还取决于随机种子。</p>
+<p>已有方法通常从整条轨迹入手，例如 DAPO 的动态采样、SimpleTIR 的无效轮次过滤，或者通过修改奖励来缓解问题。作者认为，根源在于低效探索，并将其称为<strong>“犹豫”（hesitation）</strong>。它体现在两个尺度上：</p>
+<ul>
+<li><strong>Token 层面：过度思考。</strong>推理已经不再增加信息，却还在继续变长。论文附录中的一个例子里，模型反复检查同一个矛盾——“要求是男士衬衫，但商品的版型写着女款……”——直到耗尽 500 个 token 的输出上限。回复始终没有生成 <code>&lt;/think&gt;</code> 或 <code>&lt;action&gt;</code>，因而无法解析，这一轮就浪费了。但它本来只需要打开下一页。</li>
+<li><strong>轮次层面：原地打转。</strong>另一个例子中，智能体搜索、点击商品、返回，然后又发起完全相同的搜索，消耗了有限的轮次预算。</li>
+</ul>
+<p>这两种行为都会让训练批次充满冗长、信息量低的序列。作者的解释是：它们增加了信用分配中的噪声，从而提高梯度方差，最终破坏训练稳定性。因此，T²PO 选择在生成阶段就减少这类轨迹，而不是事后通过奖励惩罚它们。</p>
+<h2 id="signal">6. 从模型自身提取低成本的不确定性信号</h2>
+<p>在每一步解码时，模型都会输出一个覆盖整个词表的概率分布 \(p_t\)，Qwen3 的词表大约有 152K 个 token。下面两个常见指标可以概括这个分布有多集中：</p>
+
+  $$H_t = -\sum_{i} p_t^{(i)} \log p_t^{(i)}, \qquad C_t = -\frac{1}{j}\sum_{i=1}^{j} \log p_t^{(i)} .$$
+
+  <p>当概率分布较分散时，熵 \(H_t\) 较高。置信度 \(C_t\) 则沿用 DeepConf 的 token 置信度定义：对概率最高的 \(j\) 个 token 的负对数概率求平均。当分布很尖锐时，排名靠后的候选 token 概率极低，因此 \(C_t\) 会很大。论文认为，两者各有盲区。对于 152K 大小的词表，熵的取值范围为 \([0, \log V] \approx [0, 12]\)；但概率完全集中在一个 token 上，和均匀分给两个 token，这两种分布的熵只差 \(\log 2\)。置信度则只关注分布顶部，忽略剩余概率质量如何分布。因此，论文在每条回复内部对两者分别做 min-max 归一化，再将它们组合起来：</p>
+
+  $$M_t = \alpha\,\tilde H_t + (1-\alpha)\,(1-\tilde C_t), \qquad \alpha = 0.4 .$$
+
+  <p>\(M_t\) 越大，表示模型越不确定接下来该写什么。可以这样理解：<strong>较高的 \(M_t\) 往往标记了模型正在做决定的位置</strong>。论文展示的不确定性最高的 token 词云中，有两类词：一类是 “so”“then” 等衔接词，对应推理方向发生变化的位置；另一类是商品名称、属性等任务相关词，对应模型选择购买对象的位置。下面两种机制都不直接使用 \(M_t\) 的绝对大小，而是观察它如何<em>变化</em>。</p>
+<h2 id="tti">7. Token 层面：信号趋于平缓时停止思考（TTI）</h2>
+<p>对基线模型的回复取平均后，\(M_t\) 在回复前段上升，达到峰值后下降，最后趋于平缓。作者将这三个阶段解释为复述任务、作出决策，以及反复兜圈。<strong>Token 级思考干预（Token-level Thinking Intervention，TTI）</strong>在第三个阶段结束思考。它跟踪 \(\Delta_t = |M_t - M_{t-1}|\)，在至少生成 \(L_{\min}\) 个 token 后，如果滑动窗口内的平均变化已经很小，就触发停止：</p>
+
+  $$\frac{1}{N+1}\sum_{i=0}^{N}\Delta_{t-i} &lt; \varepsilon \quad\text{or}\quad t \ge L_{\max}, \qquad N = 20,\; \varepsilon = 10^{-4},\; L_{\max} = 450 .$$
+
+  <p>为什么不在峰值处停止？因为峰值恰好对应作出决定的过程：它可能落在商品名称上，也可能落在将分析转化为计划的 “then” 上。在这里截断，会删掉行动所依赖的关键内容。滑动窗口也能避免仅凭某一个不确定的 token 就触发停止。</p>
+<p>停止是通过直接干预解码实现的：在下一个解码位置，将 <code>&lt;/think&gt;</code> 的 logit 设为 \(+\infty\)，其余 logit 设为 \(-\infty\)，使模型以概率 1 输出 <code>&lt;/think&gt;</code>。结束思考并转入动作的固定序列为 <code>&lt;/think&gt;</code>、<code>\n</code>、<code>&lt;action&gt;</code>，这些格式 token 不参与采样；之后恢复正常采样，由模型自己生成动作内容。每条回复最多触发一次这种干预。</p>
+<figure class="diagram-figure" id="figure-5">
+<div aria-labelledby="figure-5-title" class="diagram flow-diagram" role="group"><div class="flow-heading"><h3 id="figure-5-title">TTI：从正常采样到强制停止</h3><p>用简化词表演示：覆盖下一 token 的 logits，插入格式 token，再恢复采样。</p></div><div class="flow-trigger">触发条件：N+1 个 token 上 |ΔM<sub>t</sub>| 的均值 &lt; ε</div><div class="flow-track" style="--steps:2"><div class="flow-node"><span class="flow-label">01 · 采样</span><h4>正常解码</h4><table class="flow-table"><thead><tr><th scope="col">Token</th><th scope="col">Logit</th><th scope="col">P(token)</th></tr></thead><tbody><tr class=""><td><code>the</code></td><td>2.0</td><td><span class="flow-prob" style="--prob:49%">0.49</span></td></tr><tr class=""><td><code>next</code></td><td>1.5</td><td><span class="flow-prob" style="--prob:30%">0.30</span></td></tr><tr class=""><td><code>page</code></td><td>0.5</td><td><span class="flow-prob" style="--prob:11%">0.11</span></td></tr><tr class="selected"><td><code>&lt;/think&gt;</code></td><td>0.1</td><td><span class="flow-prob" style="--prob:7%">0.07</span></td></tr><tr class=""><td><code>shirt</code></td><td>−1.0</td><td><span class="flow-prob" style="--prob:3%">0.03</span></td></tr></tbody></table><p class="flow-small">P(&lt;/think&gt;) = 0.07：不太可能停止。</p></div><div aria-hidden="true" class="flow-arrow"></div><div class="flow-node purple"><span class="flow-label">02 · 干预</span><h4>覆盖 logits</h4><table class="flow-table"><thead><tr><th scope="col">Token</th><th scope="col">Logit</th><th scope="col">P(token)</th></tr></thead><tbody><tr class=""><td><code>the</code></td><td>−∞</td><td><span class="flow-prob" style="--prob:0%">0</span></td></tr><tr class=""><td><code>next</code></td><td>−∞</td><td><span class="flow-prob" style="--prob:0%">0</span></td></tr><tr class=""><td><code>page</code></td><td>−∞</td><td><span class="flow-prob" style="--prob:0%">0</span></td></tr><tr class="selected"><td><code>&lt;/think&gt;</code></td><td>+∞</td><td><span class="flow-prob" style="--prob:100%">1</span></td></tr><tr class=""><td><code>shirt</code></td><td>−∞</td><td><span class="flow-prob" style="--prob:0%">0</span></td></tr></tbody></table><p class="flow-small">P(&lt;/think&gt;) = 1：强制停止。</p></div></div><div aria-hidden="true" class="flow-transfer"><svg preserveaspectratio="none" viewbox="0 0 600 28"><path d="M450 0V10H150V23"></path><path class="flow-tip" d="M146 20l4 6 4-6"></path></svg></div><div class="flow-track" style="--steps:2"><div class="flow-node purple"><span class="flow-label">03 · 无需采样</span><h4>插入固定 token</h4><code>&lt;/think&gt; · \n · &lt;action&gt;</code></div><div aria-hidden="true" class="flow-arrow"></div><div class="flow-node green"><span class="flow-label">04 · 恢复采样</span><h4>让模型生成动作</h4><code>click[next &gt;]&lt;/action&gt;</code></div></div><p class="flow-note">动作由模型自己生成。强制插入的序列只负责结束思考并进入动作字段。在 Qwen3 中， <code>&lt;/think&gt;</code> 的 token 编号是 151668。</p></div>
+<figcaption>图 5. 用只有五个 token 的简化词表演示 TTI 怎样结束思考。覆盖 logits 让停止变成确定事件；插入  <code>&lt;action&gt;</code>  则使输出进入可解析的动作格式。</figcaption>
+</figure>
+<figure class="diagram-figure" id="figure-6">
+<div aria-labelledby="figure-6-title" class="diagram flow-diagram" role="group"><div class="flow-heading"><h3 id="figure-6-title">同一个决策，不同的结果</h3><p>WebShop：当前页面没有低于 40 美元的棕色男士衬衫。下一步应该打开下一页。</p></div><div class="flow-pair flow-lanes"><div><div class="flow-lane-title"><h4>不使用 TTI</h4><span>基线</span></div><div class="flow-column"><div class="flow-node orange"><h4>推理不断重复</h4><p class="flow-excerpt"><code>“结果里没有棕色的……等等，版型是女款……没有棕色……”</code></p><span class="flow-mini-loop">↺ token 越来越多，却没有新的决策</span></div><div aria-hidden="true" class="flow-down"></div><div class="flow-node orange"><h4>达到 500-token 上限</h4><p>在句子中途被截断</p><code>没有 &lt;/think&gt; 或 &lt;action&gt;</code></div><div aria-hidden="true" class="flow-down"></div><div class="flow-node orange"><h4>输出无法解析</h4><strong>浪费一轮</strong></div></div></div><div><div class="flow-lane-title"><h4>使用 TTI</h4><span>T²PO</span></div><div class="flow-column"><div class="flow-node purple"><h4>已经作出决策</h4><p class="flow-excerpt"><code>“既然没有符合要求的，下一步就看下一页。然后……”</code></p></div><div aria-hidden="true" class="flow-down"></div><div class="flow-node purple"><h4>思考信号趋于平缓 → TTI</h4><p>强制插入 <code>&lt;/think&gt; · \n · &lt;action&gt;</code></p></div><div aria-hidden="true" class="flow-down"></div><div class="flow-node green"><h4>模型生成动作</h4><code>click[next &gt;]&lt;/action&gt;</code><br/><strong>有效进入下一步</strong></div></div></div></div><p class="flow-note">为便于展示，推理片段经过缩写。基线来自附录 G；TTI 一侧展示规则可能在哪个位置截断。兜底条件：如果平缓判据未触发，就在 L<sub>max</sub>  = 450 时强制结束思考。</p></div>
+<figcaption>图 6. 使用和不使用 TTI 时，同一个决策的不同结果。左侧文字来自论文附录 G 的失败案例；右侧是我对规则截断位置的示意。</figcaption>
+</figure>
+<h2 id="tds">8. 轮次层面：与上一轮重复时重新采样（TDS）</h2>
+<p>单轮强化学习已经有一种处理无效样本的办法：DAPO 的动态采样会丢弃组内全部正确或全部错误的提示，因为这样的组无法提供学习信号。但多轮任务没有逐轮的正确率可供筛选，因此<strong>轮次级动态采样（Turn-level Dynamical Sampling，TDS）</strong>改用不确定性信号。它用一轮内所有 token 信号的几何平均值作为这一轮的“指纹”，再比较相邻两轮：</p>
+
+  $$\Phi^k = \Big(\prod_{t=1}^{T} M_t^{k}\Big)^{1/T}, \qquad \Gamma^k = \lvert \Phi^k - \Phi^{k-1} \rvert .$$
+
+  <p>如果 \(\Gamma^k &lt; \eta\)，其中 \(\eta = 10^{-3}\)，说明模型的内部信号与上一轮很接近，可能又在重复自己。此时就丢弃这一轮的输出，从同一个状态重新生成，直到通过检查或用完重采样预算。由于检查发生在动作发送给环境<em>之前</em>，丢弃一轮只会增加一次生成开销，不会消耗环境交互步数。（阅读时有一点需要注意：论文第 4.3 节的文字将触发条件描述为偏离“过大”，但公式和算法都是在变化<em>过小</em>时重新生成。这里以公式为准。）</p>
+<h2 id="update">9. 策略更新完全沿用 GiGPO</h2>
+<p>收集完轨迹后，T²PO 按照 GiGPO 的方式计算优势，将两个层面的信号相加：</p>
+<ul>
+<li><strong>轨迹层面（类似 GRPO）：</strong>将每条轨迹的回报与同一任务下其他轨迹的回报进行比较。</li>
+<li><strong>轮次层面（GiGPO 的锚点状态）：</strong>如果多条轨迹到达了<em>同一个</em>页面，就根据折扣回报比较它们在该页面执行的动作。这使模型无需学习额外的 critic，也能进行逐轮信用分配。</li>
+</ul>
+
+  $$A'(a^k_i) = A(\tau_i) + \omega\, A_{\text{turn}}(a^k_i) .$$
+
+  <p>合并后的优势被代入标准的 PPO 式裁剪目标，同时加入相对于冻结的 RFT 模型的 KL 惩罚。实践中还有几个配套设置：提示中只保留最近两轮作为记忆，对格式错误的输出施加 0.1 的格式惩罚，以及前面介绍的 RFT 预热。</p>
+<figure class="diagram-figure" id="figure-7">
+<div aria-labelledby="figure-7-title" class="diagram flow-diagram" role="group"><div class="flow-heading"><h3 id="figure-7-title">两层优势，合并为一次策略更新</h3><p>更新方式来自 GiGPO。T²PO 改变的是输入更新过程的轨迹。</p></div><div class="flow-pair flow-inputs"><div class="flow-node purple"><span class="flow-label">输入 1 · 完整尝试</span><h4>轨迹优势 A(τ)</h4><p>奖励 R₁ … R₈ · 同一任务</p><div aria-label="各条轨迹的奖励依次为：1、0、0、1、0、1、0、1" class="flow-rewards"><span class="good">1</span><span class="bad">0</span><span class="bad">0</span><span class="good">1</span><span class="bad">0</span><span class="good">1</span><span class="bad">0</span><span class="good">1</span></div><div class="flow-math">A(τ) = (R − mean) / std<br/>mean = 0.5, std = 0.5</div><p><b class="flow-good">成功：+1</b> · <b class="flow-warn">失败：−1</b></p></div><div class="flow-node purple"><span class="flow-label">输入 2 · 同一状态下的动作</span><h4>轮次优势 A<sub>turn</sub></h4><p>共享锚点：“搜索结果第 1 页”</p><table class="flow-table"><thead><tr><th scope="col">来自轨迹</th><th scope="col">动作</th><th scope="col">回报</th></tr></thead><tbody><tr><td>τ₄, τ₆</td><td><code>next &gt;</code></td><td>0.81</td></tr><tr><td>τ₂</td><td><code>back</code></td><td>0</td></tr></tbody></table><div class="flow-math">A<sub>turn</sub> = return − 0.54</div><p><b class="flow-good">next: +0.27</b> · <b class="flow-warn">back: −0.54</b></p></div></div><div aria-hidden="true" class="flow-merge"><svg preserveaspectratio="none" viewbox="0 0 600 28"><path d="M150 0V10H300V23 M450 0V10H300"></path><path class="flow-tip" d="M296 20l4 6 4-6"></path></svg></div><div class="flow-node purple flow-centered"><h4>合并两种信号</h4><div class="flow-math flow-sum">A′ = A(τ) + ω · A<sub>turn</sub></div><p>τ₄ “next”: <b>+1.27</b>   ·   τ₂ “back”: <b>−1.54</b>   (ω = 1)</p></div><div aria-hidden="true" class="flow-down"></div><div class="flow-track flow-update" style="--steps:2"><div class="flow-node"><h4>PPO 式目标函数</h4><div class="flow-math">J(θ) = E[min(ρA′, clip(ρ, 1±ε)A′)]<br/>− β KL(π<sub>θ</sub> ∥ π<sub>ref</sub>)</div><p class="flow-small">ρ = π<sub>θ</sub>/π<sub>old</sub> · 裁剪限制更新幅度 · KL 使策略接近冻结的 RFT 模型</p></div><div aria-hidden="true" class="flow-arrow"></div><div class="flow-node green"><h4>更新 θ</h4><p>A′ &gt; 0 → 概率提高</p><p>A′ &lt; 0 → 概率降低</p></div></div><p class="flow-note">示例数值：折扣回报为 0.9² × 1 = 0.81。ω = 1 是这里的假设，并非论文报告的值。GiGPO 也会对轮次优势做归一化；轨迹优势的归一化约定见图注。</p></div>
+<figcaption>图 7. 用示例数值说明两层优势。左侧为了演示使用了 GRPO 的均值/标准差归一化；论文的 WebShop 配置仅列出了减均值的方式。此外，论文没有报告 \(\omega\)，这里设为 1。</figcaption>
+</figure>
+<p>这是我在讲解这篇论文时最想强调的一点：<strong>T²PO 的改动发生在轨迹生成端</strong>。它使用的损失函数和优势估计器都来自 GiGPO，改变的是哪些序列最终进入训练批次。附录中将 GiGPO 替换为 GSPO 的实验，也支持了这种“即插即用”的定位：在 GSPO 上加入 TTI + TDS 后，WebShop 成功率从 85.18% 提高到了 91.79%。</p>
+<h2 id="results">10. 实验结果说明了什么</h2>
+<p>以下结果使用经过 RFT 的 Qwen3-4B，并在三个环境随机种子上取平均：</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>方法</th><th class="num">WebShop 得分</th><th class="num">WebShop 成功率（%）</th><th class="num">ALFWorld 成功率（%）</th></tr></thead>
+<tbody>
+<tr><td>GRPO</td><td class="num">80.02 ± 7.94</td><td class="num">68.56 ± 4.11</td><td class="num">77.35 ± 0.62</td></tr>
+<tr><td>GiGPO</td><td class="num">86.03 ± 4.18</td><td class="num">73.83 ± 3.04</td><td class="num">80.47 ± 2.43</td></tr>
+<tr><td>GiGPO + DAPO</td><td class="num">86.54 ± 9.81</td><td class="num">74.02 ± 8.18</td><td class="num">80.86 ± 1.37</td></tr>
+<tr class="hl"><td>T²PO</td><td class="num">93.84 ± 0.22</td><td class="num">81.64 ± 0.39</td><td class="num">90.23 ± 1.38</td></tr>
+</tbody>
+</table>
+</div>
+<p>我觉得有三点值得关注：</p>
+<ul>
+<li><strong>最突出的结果是稳定性。</strong>与 GiGPO 相比，WebShop 成功率提高了约 8 个百分点，而不同种子间的波动从 ±3.04 缩小到 ±0.39，训练曲线也不再出现崩塌。相比平均性能的提升，这一点更贴合论文的核心问题。</li>
+<li><strong>训练成本也更低。</strong>成功轨迹使用的 token 更少；在相同的 500-token 输出上限下，输出长度比 GiGPO 约短 20%，训练过程中完成任务所需的轮次约少 25%。</li>
+<li><strong>两个组件和 RFT 都有作用。</strong>去掉 TDS 后，WebShop 成功率降到 63.67%；去掉 TTI 后降到 73.27%；去掉 RFT 预热后降到 61.32%。</li>
+</ul>
+<p>论文还在 WebShop 上比较了其他控制思考长度的方法：基于长度的奖励达到 65.87% 的成功率，短思维链（short-CoT）冷启动为 71.29%，无效轮次过滤为 76.20%，固定思考预算上限为 79.21%，而 TTI + TDS 达到 81.64%。论文也报告了搜索增强问答任务的结果，这篇笔记不再展开。</p>
+<h2 id="context">11. 与相关工作的关系</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>工作</th><th>使用的信号</th><th>如何使用信号</th></tr></thead>
+<tbody>
+<tr><td><a href="https://arxiv.org/abs/2505.10978" rel="noopener" target="_blank">GiGPO</a></td><td>共享锚点状态</td><td>进行轮次级信用分配；T²PO 的更新方式和代码基于此</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2503.14476" rel="noopener" target="_blank">DAPO</a></td><td>组内正确率</td><td>丢弃没有学习信号的提示组；为 TDS 提供思路</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2508.15260" rel="noopener" target="_blank">DeepConf</a></td><td>Token 置信度</td><td>在推理时过滤或停止低置信度推理；提供了 \(C_t\) 的定义</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2507.19849" rel="noopener" target="_blank">ARPO</a></td><td>工具调用后的熵</td><td>在不确定性高的位置分支生成更多轨迹</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2601.04767" rel="noopener" target="_blank">AT²PO</a></td><td>熵</td><td>进行轮次级树搜索，扩展高熵节点</td></tr>
+<tr><td><a href="https://www.alphaxiv.org/abs/2605.00425" rel="noopener" target="_blank">AEM</a></td><td>回复级熵</td><td>缩放优势，而不是改变轨迹</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2604.06268" rel="noopener" target="_blank">RAGEN-2</a></td><td>互信息</td><td>指出熵可能无法识别“模板崩塌”</td></tr>
+</tbody>
+</table>
+</div>
+<p>与 ARPO、AT²PO 的对比很有意思：它们利用不确定性，在可能有价值的位置<em>增加</em>探索；T²PO 则用它来<em>减少</em>看起来无效的探索。三者都在轨迹生成阶段发挥作用，而不是修改损失函数。从这些工作来看，轨迹生成似乎正成为智能体强化学习中一个很活跃的研究方向。</p>
+<h2 id="takeaways">12. 我的几点收获</h2>
+<ul>
+<li>在多轮智能体强化学习中，<em>哪些</em>序列进入训练批次，可能与怎样给它们加权同样重要。</li>
+<li>模型自身的 token 分布就能提供一个额外开销很小的实时信号，用来引导生成过程，不需要额外模型，也不需要奖励塑形。</li>
+<li>这篇论文最有说服力的结果在稳定性上：不同种子间的方差更小，训练不再崩塌，同时减少了 token 和轮次开销。</li>
+</ul>
+<h3>参考文献</h3>
+<ol class="refs">
+<li>H. Wang et al. <a href="https://arxiv.org/abs/2605.02178" rel="noopener" target="_blank">T²PO: Uncertainty-Guided Exploration Control for Stable Multi-Turn Agentic Reinforcement Learning</a>. ICML 2026. <a href="https://github.com/WillDreamer/T2PO" rel="noopener" target="_blank">代码</a>.</li>
+<li>L. Feng et al. <a href="https://arxiv.org/abs/2505.10978" rel="noopener" target="_blank">Group-in-Group Policy Optimization for LLM Agent Training</a>. NeurIPS 2025.</li>
+<li>Z. Shao et al. <a href="https://arxiv.org/abs/2402.03300" rel="noopener" target="_blank">DeepSeekMath (GRPO)</a>. 2024.</li>
+<li>Q. Yu et al. <a href="https://arxiv.org/abs/2503.14476" rel="noopener" target="_blank">DAPO: An Open-Source LLM Reinforcement Learning System at Scale</a>. 2025.</li>
+<li>Y. Fu et al. <a href="https://arxiv.org/abs/2508.15260" rel="noopener" target="_blank">Deep Think with Confidence</a>. 2025.</li>
+<li>S. Yao et al. <a href="https://arxiv.org/abs/2207.01206" rel="noopener" target="_blank">WebShop</a>. NeurIPS 2022.</li>
+</ol>
+<p class="post-end">图示由我根据论文绘制，数据取自论文中的表格。欢迎通过 <a href="mailto:qin.681@osu.edu">qin.681@osu.edu</a> 指正。</p>
+</main>
+<footer class="shell footer">
+<span>© 2026 Zhen Qin</span><span class="footer-links"><a href="/blog/zh/">所有文章</a><a href="#top">返回顶部 ↑</a></span>
+</footer>
+</body>
+</html>
